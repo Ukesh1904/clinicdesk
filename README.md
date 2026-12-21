@@ -4,7 +4,7 @@ ClinicDesk is a Django-based appointment booking application for a small clinic.
 
 ## Technologies Used
 
-- Python 3.14
+- Python 3.13.2
 - Django 5.2
 - SQLite
 - Git and GitHub
