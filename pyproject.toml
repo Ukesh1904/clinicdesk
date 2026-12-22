@@ -1,0 +1,39 @@
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [
+    ".venv",
+    "build",
+    "dist",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # Pyflakes
+    "I",    # Import sorting
+    "B",    # Bugbear
+    "UP",   # Python modernization
+    "DJ",   # Django
+    "S",    # Bandit security checks
+    "SIM",  # Simplification
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101", "S106", "S603"]
+"config/settings/test.py" = ["F403", "S105"]
+"config/settings/dev.py" = ["F403"]
+"config/settings/prod.py" = ["F403", "F405"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.test"
+addopts = [
+    "--strict-markers",
+    "-ra",
+]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

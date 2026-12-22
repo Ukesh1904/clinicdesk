@@ -4,10 +4,10 @@ Base settings for ClinicDesk.
 Shared configuration for development and production.
 """
 
+import os
 from pathlib import Path
 
 import environ
-
 
 # Project root directory
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -18,8 +18,10 @@ env = environ.Env(
     DEBUG=(bool, False),
 )
 
-# Load environment variables from the project's .env file, if present.
-environ.Env.read_env(BASE_DIR / ".env")
+# Load the local .env file only in development.
+# Production and test settings use their supplied environment.
+if os.environ.get("DJANGO_SETTINGS_MODULE") == "config.settings.dev":
+    environ.Env.read_env(BASE_DIR / ".env")
 
 
 # Core settings
@@ -42,8 +44,8 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    'accounts',
-    'clinic',
+    "accounts",
+    "clinic",
 ]
 
 MIDDLEWARE = [
