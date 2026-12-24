@@ -18,9 +18,11 @@ env = environ.Env(
     DEBUG=(bool, False),
 )
 
-# Load the local .env file only in development.
-# Production and test settings use their supplied environment.
-if os.environ.get("DJANGO_SETTINGS_MODULE") == "config.settings.dev":
+# Load .env locally for development and automated tests.
+if os.environ.get("DJANGO_SETTINGS_MODULE") in (
+    "config.settings.dev",
+    "config.settings.test",
+):
     environ.Env.read_env(BASE_DIR / ".env")
 
 
@@ -84,8 +86,9 @@ ASGI_APPLICATION = "config.asgi.application"
 # Database
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        **env.db("DATABASE_URL"),
+        "CONN_MAX_AGE": 60,  # Keep database connections open for up to 60 seconds.
+        "CONN_HEALTH_CHECKS": True,  # Check persistent connections before reusing them.
     }
 }
 
