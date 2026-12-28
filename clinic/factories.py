@@ -1,0 +1,39 @@
+from datetime import date
+from decimal import Decimal
+
+import factory
+from factory.django import DjangoModelFactory
+
+from accounts.tests.factories import UserFactory
+from clinic.models import Department, Doctor, Patient
+
+
+class DepartmentFactory(DjangoModelFactory):
+    class Meta:
+        model = Department
+
+    name = factory.Sequence(lambda n: f"Department {n}")
+    slug = factory.Sequence(lambda n: f"department-{n}")
+    is_active = True
+
+
+class DoctorFactory(DjangoModelFactory):
+    class Meta:
+        model = Doctor
+
+    user = factory.SubFactory(UserFactory)
+    department = factory.SubFactory(DepartmentFactory)
+    nmc_registration_number = factory.Sequence(lambda n: f"{n + 100000:06d}")
+    consultation_fee = Decimal("500.00")
+    bio = "Experienced medical professional."
+    is_active = True
+
+
+class PatientFactory(DjangoModelFactory):
+    class Meta:
+        model = Patient
+
+    full_name = factory.Sequence(lambda n: f"Test Patient {n}")
+    phone = factory.Sequence(lambda n: f"984123{n:04d}")
+    date_of_birth = date(1995, 1, 1)
+    sex = Patient.Sex.MALE
