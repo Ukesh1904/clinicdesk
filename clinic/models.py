@@ -1,7 +1,7 @@
 import calendar
 import contextlib
 import re
-from datetime import date
+from datetime import date, time
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -162,3 +162,122 @@ class Patient(models.Model):
 
             if self.date_of_birth < earliest_date:
                 raise ValidationError({"date_of_birth": "Patient cannot be older than 120 years."})
+
+
+class WeeklySchedule(models.Model):
+    class Weekday(models.IntegerChoices):
+        MONDAY = 0, "Monday"
+        TUESDAY = 1, "Tuesday"
+        WEDNESDAY = 2, "Wednesday"
+        THURSDAY = 3, "Thursday"
+        FRIDAY = 4, "Friday"
+        SATURDAY = 5, "Saturday"
+        SUNDAY = 6, "Sunday"
+
+    doctor = models.ForeignKey(
+        Doctor,
+        on_delete=models.PROTECT,
+        related_name="weekly_schedules",
+    )
+    weekday = models.IntegerField(choices=Weekday.choices)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    slot_length_minutes = models.PositiveSmallIntegerField()
+
+    class Meta:
+        ordering = ["weekday", "start_time"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(end_time__gt=models.F("start_time")),
+                name="clinic_schedule_end_after_start",
+            ),
+            models.CheckConstraint(
+                condition=Q(slot_length_minutes__in=[10, 15, 20, 30]),
+                name="clinic_schedule_valid_slot_length",
+            ),
+            models.CheckConstraint(
+                condition=Q(start_time__gte=time(6, 0)) & Q(end_time__lte=time(21, 0)),
+                name="clinic_schedule_working_hours",
+            ),
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.doctor} - {self.get_weekday_display()} "
+            f"({self.start_time:%H:%M}-{self.end_time:%H:%M})"
+        )
+
+    def clean(self):
+        super().clean()
+
+        if not all(
+            [
+                self.doctor_id,
+                self.weekday is not None,
+                self.start_time,
+                self.end_time,
+                self.slot_length_minutes,
+            ]
+        ):
+            return
+
+        if self.end_time <= self.start_time:
+            raise ValidationError({"end_time": "End time must be later than start time."})
+
+        if self.start_time < time(6, 0) or self.end_time > time(21, 0):
+            raise ValidationError({"start_time": "Schedules must be between 06:00 and 21:00."})
+
+        if self.slot_length_minutes not in [10, 15, 20, 30]:
+            raise ValidationError(
+                {"slot_length_minutes": "Choose a slot length of 10, 15, 20 or 30 minutes."}
+            )
+
+        start_seconds = (
+            self.start_time.hour * 3600 + self.start_time.minute * 60 + self.start_time.second
+        )
+        end_seconds = self.end_time.hour * 3600 + self.end_time.minute * 60 + self.end_time.second
+        duration_seconds = end_seconds - start_seconds
+        slot_seconds = self.slot_length_minutes * 60
+
+        if duration_seconds % slot_seconds:
+            raise ValidationError(
+                {"end_time": "Schedule duration must be a whole number of slots."}
+            )
+
+        overlapping_schedules = WeeklySchedule.objects.filter(
+            doctor_id=self.doctor_id,
+            weekday=self.weekday,
+            start_time__lt=self.end_time,
+            end_time__gt=self.start_time,
+        )
+
+        if self.pk:
+            overlapping_schedules = overlapping_schedules.exclude(pk=self.pk)
+
+        if overlapping_schedules.exists():
+            raise ValidationError(
+                {"start_time": "This schedule overlaps another block for this doctor."}
+            )
+
+
+class TimeOff(models.Model):
+    doctor = models.ForeignKey(
+        Doctor,
+        on_delete=models.PROTECT,
+        related_name="time_off_periods",
+    )
+    first_date = models.DateField()
+    last_date = models.DateField()
+    reason = models.CharField(max_length=255)
+
+    class Meta:
+        ordering = ["first_date"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(last_date__gte=models.F("first_date")),
+                name="clinic_time_off_valid_date_range",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.doctor} - {self.first_date} to {self.last_date}"
