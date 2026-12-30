@@ -1,15 +1,21 @@
 import calendar
 import contextlib
 import re
-from datetime import date, time
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import DateTimeRangeField, RangeBoundary
+from django.contrib.postgres.fields.ranges import RangeOperators
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Func, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
+
+KATHMANDU_TZ = ZoneInfo("Asia/Kathmandu")
 
 
 def normalise_phone(value):
@@ -281,3 +287,127 @@ class TimeOff(models.Model):
 
     def __str__(self):
         return f"{self.doctor} - {self.first_date} to {self.last_date}"
+
+
+class AppointmentQuerySet(models.QuerySet):
+    """Query helpers for appointment availability and scheduling."""
+
+    def active(self):
+        """Return appointments that have not been cancelled."""
+        return self.exclude(status=Appointment.Status.CANCELLED)
+
+    def upcoming(self, now):
+        """Return active appointments starting at or after the given instant."""
+        return self.active().filter(start__gte=now)
+
+    def overlapping(self, start, end):
+        """Return active appointments that overlap the supplied interval."""
+        return self.active().filter(start__lt=end, end__gt=start)
+
+    def for_local_day(self, local_date):
+        """Return appointments starting within a Kathmandu calendar day."""
+        day_start = datetime.combine(local_date, time.min, tzinfo=KATHMANDU_TZ)
+        next_day_start = datetime.combine(
+            local_date + timedelta(days=1),
+            time.min,
+            tzinfo=KATHMANDU_TZ,
+        )
+
+        return self.filter(
+            start__gte=day_start,
+            start__lt=next_day_start,
+        )
+
+
+class Appointment(models.Model):
+    class Status(models.TextChoices):
+        BOOKED = "booked", "Booked"
+        CONFIRMED = "confirmed", "Confirmed"
+        CHECKED_IN = "checked_in", "Checked in"
+        COMPLETED = "completed", "Completed"
+        CANCELLED = "cancelled", "Cancelled"
+        NO_SHOW = "no_show", "No show"
+
+    patient = models.ForeignKey(
+        Patient,
+        on_delete=models.PROTECT,
+        related_name="appointments",
+    )
+    doctor = models.ForeignKey(
+        Doctor,
+        on_delete=models.PROTECT,
+        related_name="appointments",
+    )
+    start = models.DateTimeField()
+    end = models.DateTimeField()
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.BOOKED,
+    )
+    reason = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_appointments",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    objects = AppointmentQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["start"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(end__gt=F("start")),
+                name="clinic_appointment_end_after_start",
+            ),
+            ExclusionConstraint(
+                name="clinic_appointment_doctor_no_overlap",
+                expressions=[
+                    ("doctor", RangeOperators.EQUAL),
+                    (
+                        Func(
+                            F("start"),
+                            F("end"),
+                            RangeBoundary(),
+                            function="TSTZRANGE",
+                            output_field=DateTimeRangeField(),
+                        ),
+                        RangeOperators.OVERLAPS,
+                    ),
+                ],
+                condition=~Q(status="cancelled"),
+            ),
+            ExclusionConstraint(
+                name="clinic_appointment_patient_no_overlap",
+                expressions=[
+                    ("patient", RangeOperators.EQUAL),
+                    (
+                        Func(
+                            F("start"),
+                            F("end"),
+                            RangeBoundary(),
+                            function="TSTZRANGE",
+                            output_field=DateTimeRangeField(),
+                        ),
+                        RangeOperators.OVERLAPS,
+                    ),
+                ],
+                condition=~Q(status="cancelled"),
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["doctor", "start"],
+                name="clinic_appt_doctor_start_idx",
+            ),
+            models.Index(
+                fields=["patient", "start"],
+                name="clinic_appt_patient_start_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.patient} - {self.doctor} - {self.start:%Y-%m-%d %H:%M}"
