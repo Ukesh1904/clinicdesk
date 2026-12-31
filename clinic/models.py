@@ -10,12 +10,19 @@ from django.contrib.postgres.fields import DateTimeRangeField, RangeBoundary
 from django.contrib.postgres.fields.ranges import RangeOperators
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
-from django.db import models
+from django.db import connection, models
 from django.db.models import F, Func, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 
 KATHMANDU_TZ = ZoneInfo("Asia/Kathmandu")
+
+
+def generate_patient_record_number():
+    """Get the next patient record number from PostgreSQL."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT nextval('clinic_patient_record_number_seq')")
+        return cursor.fetchone()[0]
 
 
 def normalise_phone(value):
@@ -58,11 +65,13 @@ class Doctor(models.Model):
         on_delete=models.PROTECT,
         related_name="doctor_profile",
     )
+
     department = models.ForeignKey(
         Department,
         on_delete=models.PROTECT,
         related_name="doctors",
     )
+
     nmc_registration_number = models.CharField(
         max_length=20,
         unique=True,
@@ -73,6 +82,7 @@ class Doctor(models.Model):
             )
         ],
     )
+
     consultation_fee = models.DecimalField(max_digits=7, decimal_places=2)
     bio = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
@@ -107,6 +117,12 @@ class Patient(models.Model):
         null=True,
         blank=True,
     )
+
+    record_number = models.PositiveBigIntegerField(
+        unique=True,
+        editable=False,
+    )
+
     full_name = models.CharField(max_length=255)
     phone = models.CharField(max_length=10)
     date_of_birth = models.DateField()
@@ -134,6 +150,10 @@ class Patient(models.Model):
 
     def save(self, *args, **kwargs):
         self.phone = normalise_phone(self.phone)
+
+        if self._state.adding and self.record_number is None:
+            self.record_number = generate_patient_record_number()
+
         super().save(*args, **kwargs)
 
     def full_clean(self, exclude=None, validate_unique=True, validate_constraints=True):
@@ -145,6 +165,13 @@ class Patient(models.Model):
             validate_unique=validate_unique,
             validate_constraints=validate_constraints,
         )
+
+    @property
+    def formatted_record_number(self):
+        if self.record_number is None:
+            return None
+
+        return f"CD-{self.record_number:06d}"
 
     def clean(self):
         super().clean()
@@ -185,6 +212,7 @@ class WeeklySchedule(models.Model):
         on_delete=models.PROTECT,
         related_name="weekly_schedules",
     )
+
     weekday = models.IntegerField(choices=Weekday.choices)
     start_time = models.TimeField()
     end_time = models.TimeField()
@@ -272,6 +300,7 @@ class TimeOff(models.Model):
         on_delete=models.PROTECT,
         related_name="time_off_periods",
     )
+
     first_date = models.DateField()
     last_date = models.DateField()
     reason = models.CharField(max_length=255)
@@ -333,11 +362,19 @@ class Appointment(models.Model):
         on_delete=models.PROTECT,
         related_name="appointments",
     )
+
     doctor = models.ForeignKey(
         Doctor,
         on_delete=models.PROTECT,
         related_name="appointments",
     )
+
+    fee_at_booking = models.DecimalField(
+        max_digits=7,
+        decimal_places=2,
+        editable=False,
+    )
+
     start = models.DateTimeField()
     end = models.DateTimeField()
     status = models.CharField(
@@ -345,12 +382,14 @@ class Appointment(models.Model):
         choices=Status.choices,
         default=Status.BOOKED,
     )
+
     reason = models.TextField(blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
         related_name="created_appointments",
     )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -411,3 +450,9 @@ class Appointment(models.Model):
 
     def __str__(self):
         return f"{self.patient} - {self.doctor} - {self.start:%Y-%m-%d %H:%M}"
+
+    def save(self, *args, **kwargs):
+        if self._state.adding and self.fee_at_booking is None:
+            self.fee_at_booking = self.doctor.consultation_fee
+
+        super().save(*args, **kwargs)
