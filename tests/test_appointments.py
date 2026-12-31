@@ -1,4 +1,5 @@
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -173,3 +174,20 @@ def test_appointment_queryset_active_upcoming_and_overlapping():
 
     assert upcoming in overlapping
     assert cancelled not in overlapping
+
+
+@pytest.mark.django_db
+def test_appointment_preserves_doctor_fee_at_booking():
+    doctor = DoctorFactory(consultation_fee=Decimal("500.00"))
+
+    appointment = AppointmentFactory(doctor=doctor)
+
+    assert appointment.fee_at_booking == Decimal("500.00")
+
+    doctor.consultation_fee = Decimal("750.00")
+    doctor.save(update_fields=["consultation_fee"])
+
+    appointment.refresh_from_db()
+
+    assert doctor.consultation_fee == Decimal("750.00")
+    assert appointment.fee_at_booking == Decimal("500.00")

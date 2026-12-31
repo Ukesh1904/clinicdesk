@@ -167,3 +167,20 @@ def test_patient_user_is_one_to_one_in_database():
 
     with pytest.raises(IntegrityError), transaction.atomic():
         PatientFactory.create(user=user)
+
+
+@pytest.mark.django_db
+def test_new_patients_receive_unique_record_numbers():
+    first_patient = PatientFactory.create()
+    second_patient = PatientFactory.create()
+
+    assert first_patient.record_number is not None
+    assert second_patient.record_number is not None
+    assert first_patient.record_number != second_patient.record_number
+
+
+@pytest.mark.django_db
+def test_patient_formatted_record_number():
+    patient = PatientFactory.create()
+
+    assert patient.formatted_record_number == f"CD-{patient.record_number:06d}"
